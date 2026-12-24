@@ -186,6 +186,73 @@ describe('default editor interactions', () => {
   })
 })
 
+describe('a click in the area holding a block\'s nested rows', () => {
+  beforeEach(() => {
+    mockDispatchPointerAction.mockClear()
+    mockDispatchPointerAction.mockReturnValue(true)
+  })
+
+  /** A shell with a row drawn inside its content, and (unless `leaf`) a hidden
+   *  row and then a row at y 30 in the children's container below. */
+  const clickAt = (selector: string, clientY: number, {leaf = false} = {}) => {
+    const shell = document.createElement('div')
+    shell.innerHTML = `
+      <div class="content"><span></span><div data-block-shell="true" data-top="5"></div></div>
+      <div class="children"><button></button>${leaf ? '' : `
+        <div data-block-shell="true"></div>
+        <div data-block-shell="true" data-top="30"></div>`}
+      </div>`
+    for (const row of shell.querySelectorAll<HTMLElement>('[data-top]')) {
+      const rect = new DOMRect(0, Number(row.dataset.top), 100, 20)
+      row.getBoundingClientRect = () => rect
+      row.getClientRects = () => [rect] as unknown as DOMRectList
+    }
+    for (const row of shell.querySelectorAll<HTMLElement>('[data-block-shell]:not([data-top])')) {
+      row.getClientRects = () => [] as unknown as DOMRectList
+    }
+    const pluginClick = vi.fn()
+    const event = {
+      ...selectionMouseEvent(
+        selector === 'shell' ? shell : shell.querySelector(selector)!,
+        {ctrlKey: false, metaKey: false, shiftKey: false},
+      ),
+      currentTarget: shell,
+      clientY,
+    }
+    createBlockSelectionShellState(
+      context, shellState({onClick: pluginClick}), undefined, {current: shell.querySelector<HTMLElement>('.content')},
+    ).shellProps.onClick?.(event)
+    return {event, pluginClick}
+  }
+
+  it('reaches neither the block nor an ancestor', () => {
+    const {event, pluginClick} = clickAt('.children', 60)
+    expect(mockDispatchPointerAction).not.toHaveBeenCalled()
+    expect(pluginClick).not.toHaveBeenCalled()
+    expect(event.stopPropagation).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not include the content, however far down it reaches', () => {
+    clickAt('.content span', 60)
+    expect(mockDispatchPointerAction).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not include the space around the line, above the first visible nested row', () => {
+    clickAt('shell', 29)
+    expect(mockDispatchPointerAction).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not exist for a block with nothing nested below its content', () => {
+    clickAt('.children', 60, {leaf: true})
+    expect(mockDispatchPointerAction).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves a click on an interactive descendant to propagate', () => {
+    const {event} = clickAt('button', 60)
+    expect(event.stopPropagation).not.toHaveBeenCalled()
+  })
+})
+
 describe('blockContentPointerGestures (content-surface pointer gestures)', () => {
   beforeEach(() => {
     mockDispatchPointerAction.mockClear()

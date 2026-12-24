@@ -171,6 +171,38 @@ it('does not scroll the outline sideways for a row wider than the pane', async (
   expect(await outline().evaluate(port => port.scrollWidth - port.clientWidth)).toBe(0)
 })
 
+it('acts on a row for a click in its padding, and on nothing for one between spaced-out rows', async () => {
+  const rowText = (index: number) => outline().locator('[data-panel-text-frame]')
+    .getByText(`Outline row ${index} with alpha, beta, and gamma.`, {exact: true})
+  await rowText(35).scrollIntoViewIfNeeded({timeout: 5_000})
+  // Core's rows touch; a theme may space them, and the space is then the page root's.
+  await rowText(34).evaluate(text => {
+    text.closest<HTMLElement>('[data-block-shell]')!.style.marginBottom = '20px'
+  })
+  await renderFrames()
+  const text = await box(rowText(34))
+  const before = await scrollTop()
+  expect(before).toBeGreaterThan(0)
+  const rootId = await outlineRoot().getAttribute('data-block-id')
+  const x = text.x + 20
+  const shellAt = (y: number) => page.evaluate(({x, y}) =>
+    document.elementFromPoint(x, y)?.closest('[data-block-shell]')?.getAttribute('data-block-id'), {x, y})
+
+  const gapY = text.y + text.height + 12
+  expect(await shellAt(gapY)).toBe(rootId)
+  await page.mouse.click(x, gapY)
+  // Nothing is meant to happen, so there is no outcome to poll for.
+  await page.waitForTimeout(1_000)
+  expect(await outlineRoot().getAttribute('data-editing')).toBe('false')
+  expect(await scrollTop()).toBe(before)
+
+  const paddingY = text.y + text.height + 1
+  const owner = await shellAt(paddingY)
+  expect(owner).not.toBe(rootId)
+  await page.mouse.click(x, paddingY)
+  await outline().locator(`[data-block-shell][data-block-id="${owner}"][data-editing="true"]`).waitFor({timeout: 5_000})
+})
+
 const box = async (locator: Locator) => {
   const bounds = await locator.boundingBox({timeout: 5_000})
   if (!bounds) throw new Error('The element has no bounding box')

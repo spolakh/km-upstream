@@ -1,11 +1,13 @@
 import { useContext, useMemo } from 'react'
 import { PropertyDisplayScopeContext } from '@/context/propertyDisplay'
 import type { PropertyDisplayScopeLevels } from '@/data/propertyDisplayMode'
-import type { MouseEvent, TouchEvent } from 'react'
+import type { MouseEvent, RefObject, TouchEvent } from 'react'
 import {
+  BLOCK_SHELL_ATTRIBUTE,
   blockContentSurfacePropsFacet,
   blockPointerDepsFrom,
   blockShellDecoratorsFacet,
+  elementOf,
   isInteractiveContentEvent,
   isSelectionClick,
   ownsGestureTarget,
@@ -50,10 +52,26 @@ export const codeMirrorEditModeActivation: ShortcutActivationContribution = cont
 const isBlockSelectionGesture = (event: MouseEvent<HTMLElement>): boolean =>
   isSelectionClick(event) && !isInteractiveContentEvent(event)
 
+/** Is the click on the block itself, rather than in the area holding the rows
+ *  nested in it? That area starts at the first nested row, so everything above
+ *  it (the line, its padding, the gutter) is the block's, and so is all of a
+ *  block with nothing nested. Rows drawn inside the content are the content's. */
+const isClickOnOwnLine = (
+  shell: HTMLElement,
+  content: HTMLElement | null | undefined,
+  event: MouseEvent<HTMLElement>,
+): boolean => {
+  if (content?.contains(elementOf(event.target))) return true
+  const firstNested = Array.from(shell.querySelectorAll(`[${BLOCK_SHELL_ATTRIBUTE}]`))
+    .find(row => !content?.contains(row) && row.getClientRects().length > 0)
+  return !firstNested || event.clientY < firstNested.getBoundingClientRect().top
+}
+
 export const createBlockSelectionShellState = (
   resolveContext: BlockResolveContext,
   state: BlockShellState,
   propertyDisplay?: PropertyDisplayScopeLevels,
+  contentRef?: RefObject<HTMLElement | null>,
 ): BlockShellState => ({
   shellProps: {
     ...state.shellProps,
@@ -68,6 +86,13 @@ export const createBlockSelectionShellState = (
       state.shellProps.onMouseDownCapture?.(event)
     },
     onClick: event => {
+      // A shell encloses its descendants' rows, so a click none of them claimed
+      // (the space beside or below them) lands here without being about this
+      // block. Stopped, not just ignored: the ancestors' shells enclose it too.
+      if (!isInteractiveContentEvent(event) && !isClickOnOwnLine(event.currentTarget, contentRef?.current, event)) {
+        event.stopPropagation()
+        return
+      }
       // Every block pointer gesture resolves through one dispatch: shift-click →
       // extend selection, ctrl/cmd-click → toggle, plain click → edit/focus. The
       // block-pointer context's pointerTargetFilter keeps interactive descendants
@@ -83,13 +108,14 @@ export const createBlockSelectionShellState = (
 
 export function BlockSelectionShellDecorator({
   resolveContext,
+  contentRef,
   state,
   children,
 }: BlockShellDecoratorProps) {
   const propertyDisplay = useContext(PropertyDisplayScopeContext)
   const nextState = useMemo(
-    () => createBlockSelectionShellState(resolveContext, state, propertyDisplay),
-    [resolveContext, state, propertyDisplay],
+    () => createBlockSelectionShellState(resolveContext, state, propertyDisplay, contentRef),
+    [resolveContext, state, propertyDisplay, contentRef],
   )
 
   return children(nextState)
