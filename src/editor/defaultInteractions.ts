@@ -52,26 +52,28 @@ export const codeMirrorEditModeActivation: ShortcutActivationContribution = cont
 const isBlockSelectionGesture = (event: MouseEvent<HTMLElement>): boolean =>
   isSelectionClick(event) && !isInteractiveContentEvent(event)
 
-/** Is the click on the block itself, rather than in the area holding the rows
- *  nested in it? That area starts at the first nested row, so everything above
- *  it (the line, its padding, the gutter) is the block's, and so is all of a
- *  block with nothing nested. Rows drawn inside the content are the content's. */
-const isClickOnOwnLine = (
-  shell: HTMLElement,
-  content: HTMLElement | null | undefined,
-  event: MouseEvent<HTMLElement>,
-): boolean => {
-  if (content?.contains(elementOf(event.target))) return true
-  const firstNested = Array.from(shell.querySelectorAll(`[${BLOCK_SHELL_ATTRIBUTE}]`))
-    .find(row => !content?.contains(row) && row.getClientRects().length > 0)
-  return !firstNested || event.clientY < firstNested.getBoundingClientRect().top
+/** Is the click in the area holding the rows nested in a block, rather than on
+ *  the block? That area starts at the first visible nested row. The largest box
+ *  around the content with no nested row in it is still the block's, since a
+ *  layout may put the rows beside the content (a table row's cells). Rows drawn
+ *  inside the content are the content's. */
+const isClickAmongNestedRows = (event: MouseEvent<HTMLElement>, content: HTMLElement | null): boolean => {
+  const firstRowNestedIn = (element: Element) =>
+    Array.from(element.querySelectorAll(`[${BLOCK_SHELL_ATTRIBUTE}]`))
+      .find(row => !content?.contains(row) && row.getClientRects().length > 0)
+  const firstRow = firstRowNestedIn(event.currentTarget)
+  if (!firstRow) return false
+  let own: Element | null = content
+  while (own?.parentElement && !firstRowNestedIn(own.parentElement)) own = own.parentElement
+  if (own?.contains(elementOf(event.target))) return false
+  return event.clientY >= firstRow.getBoundingClientRect().top
 }
 
 export const createBlockSelectionShellState = (
   resolveContext: BlockResolveContext,
   state: BlockShellState,
+  contentRef: RefObject<HTMLElement | null>,
   propertyDisplay?: PropertyDisplayScopeLevels,
-  contentRef?: RefObject<HTMLElement | null>,
 ): BlockShellState => ({
   shellProps: {
     ...state.shellProps,
@@ -89,7 +91,7 @@ export const createBlockSelectionShellState = (
       // A shell encloses its descendants' rows, so a click none of them claimed
       // (the space beside or below them) lands here without being about this
       // block. Stopped, not just ignored: the ancestors' shells enclose it too.
-      if (!isInteractiveContentEvent(event) && !isClickOnOwnLine(event.currentTarget, contentRef?.current, event)) {
+      if (!isInteractiveContentEvent(event) && isClickAmongNestedRows(event, contentRef.current)) {
         event.stopPropagation()
         return
       }
@@ -114,8 +116,8 @@ export function BlockSelectionShellDecorator({
 }: BlockShellDecoratorProps) {
   const propertyDisplay = useContext(PropertyDisplayScopeContext)
   const nextState = useMemo(
-    () => createBlockSelectionShellState(resolveContext, state, propertyDisplay, contentRef),
-    [resolveContext, state, propertyDisplay, contentRef],
+    () => createBlockSelectionShellState(resolveContext, state, contentRef, propertyDisplay),
+    [resolveContext, state, contentRef, propertyDisplay],
   )
 
   return children(nextState)

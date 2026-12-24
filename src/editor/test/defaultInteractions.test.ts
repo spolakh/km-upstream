@@ -78,7 +78,7 @@ describe('default editor interactions', () => {
       metaKey: false,
       shiftKey: true,
     })
-    const nextState = createBlockSelectionShellState(context, shellState())
+    const nextState = createBlockSelectionShellState(context, shellState(), {current: null})
 
     nextState.shellProps.onMouseDownCapture?.(event)
 
@@ -95,7 +95,7 @@ describe('default editor interactions', () => {
       metaKey: false,
       shiftKey: true,
     })
-    const nextState = createBlockSelectionShellState(context, shellState())
+    const nextState = createBlockSelectionShellState(context, shellState(), {current: null})
 
     nextState.shellProps.onMouseDownCapture?.(event)
 
@@ -110,7 +110,7 @@ describe('default editor interactions', () => {
       metaKey: false,
       shiftKey: true,
     })
-    const nextState = createBlockSelectionShellState(context, shellState({onClick: pluginClick}))
+    const nextState = createBlockSelectionShellState(context, shellState({onClick: pluginClick}), {current: null})
 
     nextState.shellProps.onClick?.(event)
 
@@ -129,7 +129,7 @@ describe('default editor interactions', () => {
   it('dispatches plain and modifier clicks uniformly (no shell-level branching)', () => {
     // shift (extend), ctrl/cmd (toggle), and plain (edit/focus) all resolve
     // through the same dispatch — the shell no longer special-cases by modifier.
-    const nextState = createBlockSelectionShellState(context, shellState())
+    const nextState = createBlockSelectionShellState(context, shellState(), {current: null})
     for (const modifiers of [
       {ctrlKey: false, metaKey: false, shiftKey: true},
       {ctrlKey: true, metaKey: false, shiftKey: false},
@@ -156,7 +156,7 @@ describe('default editor interactions', () => {
       metaKey: false,
       shiftKey: true,
     })
-    const nextState = createBlockSelectionShellState(nestedContext, shellState())
+    const nextState = createBlockSelectionShellState(nestedContext, shellState(), {current: null})
 
     nextState.shellProps.onClick?.(event)
 
@@ -177,7 +177,7 @@ describe('default editor interactions', () => {
       metaKey: false,
       shiftKey: false,
     })
-    const nextState = createBlockSelectionShellState(context, shellState({onClick: pluginClick}))
+    const nextState = createBlockSelectionShellState(context, shellState({onClick: pluginClick}), {current: null})
 
     nextState.shellProps.onClick?.(event)
 
@@ -186,68 +186,63 @@ describe('default editor interactions', () => {
   })
 })
 
-describe('a click in the area holding a block\'s nested rows', () => {
+describe('a click among a block\'s nested rows', () => {
   beforeEach(() => {
     mockDispatchPointerAction.mockClear()
     mockDispatchPointerAction.mockReturnValue(true)
   })
 
-  /** A shell with a row drawn inside its content, and (unless `leaf`) a hidden
-   *  row and then a row at y 30 in the children's container below. */
-  const clickAt = (selector: string, clientY: number, {leaf = false} = {}) => {
+  /** A shell whose content sits in a column of its own and draws a row itself,
+   *  then a hidden row and (unless `leaf`) a row at y 30 beside that column. */
+  const clickAt = (selector: string, clientY: number, {leaf = false, shiftKey = false} = {}) => {
     const shell = document.createElement('div')
     shell.innerHTML = `
-      <div class="content"><span></span><div data-block-shell="true" data-top="5"></div></div>
-      <div class="children"><button></button>${leaf ? '' : `
+      <div class="column"><div class="content"><span></span><div data-block-shell="true" data-top="5"></div></div></div>
+      <div class="children"><button></button>
         <div data-block-shell="true"></div>
-        <div data-block-shell="true" data-top="30"></div>`}
+        ${leaf ? '' : '<div data-block-shell="true" data-top="30"></div>'}
       </div>`
-    for (const row of shell.querySelectorAll<HTMLElement>('[data-top]')) {
-      const rect = new DOMRect(0, Number(row.dataset.top), 100, 20)
-      row.getBoundingClientRect = () => rect
-      row.getClientRects = () => [rect] as unknown as DOMRectList
-    }
-    for (const row of shell.querySelectorAll<HTMLElement>('[data-block-shell]:not([data-top])')) {
-      row.getClientRects = () => [] as unknown as DOMRectList
+    for (const row of shell.querySelectorAll<HTMLElement>('[data-block-shell]')) {
+      const rects = row.dataset.top ? [new DOMRect(0, Number(row.dataset.top), 100, 20)] : []
+      row.getClientRects = () => rects as unknown as DOMRectList
+      row.getBoundingClientRect = () => rects[0] ?? new DOMRect()
     }
     const pluginClick = vi.fn()
     const event = {
       ...selectionMouseEvent(
         selector === 'shell' ? shell : shell.querySelector(selector)!,
-        {ctrlKey: false, metaKey: false, shiftKey: false},
+        {ctrlKey: false, metaKey: false, shiftKey},
       ),
       currentTarget: shell,
       clientY,
     }
-    createBlockSelectionShellState(
-      context, shellState({onClick: pluginClick}), undefined, {current: shell.querySelector<HTMLElement>('.content')},
-    ).shellProps.onClick?.(event)
+    const contentRef = {current: shell.querySelector<HTMLElement>('.content')}
+    createBlockSelectionShellState(context, shellState({onClick: pluginClick}), contentRef).shellProps.onClick?.(event)
     return {event, pluginClick}
   }
 
-  it('reaches neither the block nor an ancestor', () => {
-    const {event, pluginClick} = clickAt('.children', 60)
+  it.each([{shiftKey: false}, {shiftKey: true}])('reaches neither the block nor an ancestor (%o)', modifiers => {
+    const {event, pluginClick} = clickAt('.children', 60, modifiers)
     expect(mockDispatchPointerAction).not.toHaveBeenCalled()
     expect(pluginClick).not.toHaveBeenCalled()
     expect(event.stopPropagation).toHaveBeenCalledTimes(1)
   })
 
-  it('does not include the content, however far down it reaches', () => {
-    clickAt('.content span', 60)
+  it.each([
+    {where: 'the content, level with the rows', selector: '.content span', y: 60},
+    {where: 'the content\'s own column, level with the rows', selector: '.column', y: 60},
+    {where: 'the space above the first visible row', selector: 'shell', y: 29},
+  ])('does not include $where', ({selector, y}) => {
+    clickAt(selector, y)
     expect(mockDispatchPointerAction).toHaveBeenCalledTimes(1)
   })
 
-  it('does not include the space around the line, above the first visible nested row', () => {
-    clickAt('shell', 29)
-    expect(mockDispatchPointerAction).toHaveBeenCalledTimes(1)
-  })
-
-  it('does not exist for a block with nothing nested below its content', () => {
+  it('is not possible in a block with no visible row nested outside its content', () => {
     clickAt('.children', 60, {leaf: true})
     expect(mockDispatchPointerAction).toHaveBeenCalledTimes(1)
   })
 
-  it('leaves a click on an interactive descendant to propagate', () => {
+  it('still propagates from an interactive descendant', () => {
     const {event} = clickAt('button', 60)
     expect(event.stopPropagation).not.toHaveBeenCalled()
   })

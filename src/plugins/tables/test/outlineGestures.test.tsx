@@ -1586,6 +1586,19 @@ it('a click on a warning icon moves the cursor to its row, so the next key edits
   await waitFor(() => expect(focused()).toEqual({blockId: 'row-1', renderScopeId: SCOPE}))
 })
 
+it('a click in a title cell’s blank space, level with the row’s values, reaches the row', async () => {
+  // happy-dom lays nothing out: every element gets a box at y 0.
+  vi.spyOn(Element.prototype, 'getClientRects').mockReturnValue([new DOMRect()] as unknown as DOMRectList)
+  mount()
+  const cell = await waitFor(() => {
+    expect(document.querySelector('[data-table-row="row-0"] [data-table-list] [data-block-shell]')).not.toBeNull()
+    return document.querySelector<HTMLElement>('[data-table-row="row-0"] .block-content')!.closest('[data-table-col]')!
+  })
+  await act(async () => { await focusBlock(ui(), 'row-1', {renderScopeId: SCOPE}) })
+  await act(async () => { fireEvent.click(cell, {detail: 1, clientY: 35}) })
+  await waitFor(() => expect(focused()).toEqual({blockId: 'row-0', renderScopeId: SCOPE}))
+})
+
 describe('a table inside its own rows', () => {
   // Without the guard the render never ends, so a test would hang instead of
   // failing. A throw this deep lands in a block's error boundary and stops it.
